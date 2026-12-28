@@ -12,17 +12,18 @@ document.addEventListener("DOMContentLoaded", () => {
         // --- СПИСОК ИГР ---
         // Добавлено поле storageKeys: [] для очистки прогресса
         const games = [
-            {
-                id: 1,
-                title: "Hextris",
-                categories: ["Аркады", "Сложные", "Новые"],
-                icon: "https://hextris.io/images/touch-icon-iphone-retina.png",
-                url: "games/hextris/index.html",
-                storageKeys: ['hextris-highscore'] // Пример для Hextris
-            },
+            // Временно отключено
+            // {
+            //     id: 1,
+            //     title: "Hextris",
+            //     categories: ["Аркады", "Сложные", "Новые"],
+            //     icon: "https://hextris.io/images/touch-icon-iphone-retina.png",
+            //     url: "games/hextris/index.html",
+            //     storageKeys: ['hextris-highscore'] // Пример для Hextris
+            // },
             {
                 id: 2,
-                title: "Minesweeper",
+                title: "Сапер",
                 categories: ["Головоломки", "Классика"],
                 icon: "https://cdn-icons-png.flaticon.com/128/1475/1475323.png",
                 url: "games/minesweeper/index.html",
@@ -36,7 +37,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 id: 3,
                 title: "2048",
                 categories: ["Новые", "Головоломки"],
-                icon: "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/2048_logo.svg/1200px-2048_logo.svg.png",
+                icon: "icons/2048.png",
                 url: "games/2048v2/index.html",
                 // Здесь указываем ключи, которые мы прописали в коде самой игры
                 storageKeys: ['2048_best_score_v2', '2048_game_state_v2']
