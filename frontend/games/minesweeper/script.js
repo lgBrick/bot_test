@@ -63,6 +63,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const GAME_ID = 'minesweeper';
     const MODES = ['beginner', 'amateur', 'expert'];
     const LB = window.ArcadeLeaderboard;
+    const confirmedBest = {};
+    const inFlightSubmits = {};
 
     const KEYS = {
         BEGINNER: 'mines_best_beginner_v1',
@@ -79,7 +81,10 @@ document.addEventListener('DOMContentLoaded', () => {
         keysToRemove.forEach(key => {
             localStorage.removeItem(key);
         });
-        if (LB) LB.markMigrated(GAME_ID, MODES);
+        if (LB) {
+            LB.markMigrated(GAME_ID, MODES);
+            MODES.forEach(m => { delete confirmedBest[m]; });
+        }
 
         // 2. Очистка старых ключей CloudStorage и удаление из общей таблицы
         const tasks = [];
@@ -127,31 +132,62 @@ document.addEventListener('DOMContentLoaded', () => {
             const key = this.getKey(mode);
             if (!key) return;
 
-            log(`Attempt save ${mode}: ${timeMs}`);
+            const rounded = Math.round(timeMs);
+            log(`Attempt save ${mode}: ${rounded}`);
 
             let localBest = this.getLocalBest(mode);
-            const isNewLocalBest = localBest === null || timeMs < localBest;
+            const isNewLocalBest = localBest === null || rounded < localBest;
             if (isNewLocalBest) {
-                localStorage.setItem(key, Math.round(timeMs));
-                log(`Local saved new best: ${timeMs}`);
+                localStorage.setItem(key, rounded);
+                log(`Local saved new best: ${rounded}`);
                 updateMenuScores();
             }
 
             if (LB && LB.isConfigured()) {
-                LB.submitScore(GAME_ID, mode, Math.round(timeMs))
-                    .then((res) => {
-                        if (res && res.leaderboard && res.leaderboard.me) {
-                            const remoteBest = res.leaderboard.me.score;
-                            const curLocal = this.getLocalBest(mode);
-                            if (curLocal === null || remoteBest < curLocal) {
-                                localStorage.setItem(key, remoteBest);
-                                updateMenuScores();
-                            }
+                this.submitToServer(mode, rounded);
+            }
+        },
+
+        submitToServer(mode, timeMs) {
+            const key = this.getKey(mode);
+            if (!key || !LB || !LB.isConfigured()) return Promise.resolve();
+
+            const rounded = Math.round(timeMs);
+            const p = LB.submitScore(GAME_ID, mode, rounded)
+                .then((res) => {
+                    if (res && !res.skipped) {
+                        const remoteBest = (res.leaderboard && res.leaderboard.me)
+                            ? res.leaderboard.me.score
+                            : rounded;
+                        confirmedBest[mode] = remoteBest;
+                        const curLocal = this.getLocalBest(mode);
+                        if (curLocal === null || remoteBest < curLocal) {
+                            localStorage.setItem(key, remoteBest);
+                            updateMenuScores();
                         }
-                    })
-                    .catch((err) => {
-                        log('Leaderboard submit error: ' + err.message);
-                    });
+                    }
+                })
+                .catch((err) => {
+                    log('Leaderboard submit error: ' + err.message);
+                })
+                .finally(() => {
+                    if (inFlightSubmits[mode] === p) {
+                        delete inFlightSubmits[mode];
+                    }
+                });
+
+            inFlightSubmits[mode] = p;
+            return p;
+        },
+
+        async flushMode(mode) {
+            if (!LB || !LB.isConfigured()) return;
+            if (inFlightSubmits[mode]) {
+                await inFlightSubmits[mode];
+            }
+            const localBest = this.getLocalBest(mode);
+            if (localBest !== null && (confirmedBest[mode] === undefined || localBest < confirmedBest[mode])) {
+                await this.submitToServer(mode, localBest);
             }
         },
 
@@ -215,6 +251,7 @@ document.addEventListener('DOMContentLoaded', () => {
         won: false,
         startTime: 0,
         timerInt: null,
+        overlayTimer: null,
         flags: 0,
         longPressTimer: null,
         touchStartPos: null,
@@ -269,7 +306,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             getLocalBest: () => StorageManager.getLocalBest('expert')
                         }
                     ],
-                    formatValue: (val) => formatTime(val)
+                    formatValue: (val) => formatTime(val),
+                    onBeforeLoad: (mode) => StorageManager.flushMode(mode)
                 });
             };
         }
@@ -334,6 +372,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function resetGame() {
         stopTimer();
+        clearTimeout(state.overlayTimer);
+        state.overlayTimer = null;
         state.started = false;
         state.over = false;
         state.won = false;
@@ -346,12 +386,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function restartGame() {
+        clearTimeout(state.overlayTimer);
+        state.overlayTimer = null;
         UI.overlay.classList.add('hidden');
         resetGame();
     }
 
     function showMenu() {
         stopTimer();
+        clearTimeout(state.overlayTimer);
+        state.overlayTimer = null;
         UI.game.classList.add('hidden');
         UI.overlay.classList.add('hidden');
         UI.menu.classList.remove('hidden');
@@ -543,6 +587,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function checkWin() {
+        if (state.over) return;
         const { rows, cols, mines } = state.config;
         let opened = 0;
         state.grid.forEach(r => r.forEach(c => { if (c.isOpen) opened++; }));
@@ -550,9 +595,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function gameOver(win) {
+        if (state.over) return;
         state.over = true;
         state.won = win;
         stopTimer();
+        clearTimeout(state.overlayTimer);
         if (win) {
             UI.restartBtn.innerText = '😎';
             UI.resultEmoji.innerText = '😎';
@@ -568,7 +615,9 @@ document.addEventListener('DOMContentLoaded', () => {
             revealMinesWave();
         }
         UI.resultTime.innerText = UI.timer.innerText;
-        setTimeout(() => UI.overlay.classList.remove('hidden'), 1200);
+        state.overlayTimer = setTimeout(() => {
+            if (state.over) UI.overlay.classList.remove('hidden');
+        }, 1200);
     }
 
     function revealMinesWave() {

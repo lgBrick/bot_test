@@ -28,11 +28,30 @@ jobs:
         uses: actions/configure-pages@v5
 
       # НОВЫЙ ШАГ: Подготовка артефакта
-      # Мы копируем содержимое frontend в корень временной папки сборки
+      # Копируем содержимое frontend и автоматически добавляем версию (?v=<commit>) к JS/CSS,
+      # чтобы Telegram WebView на телефоне и ПК всегда подтягивал свежий код после деплоя
       - name: Подготовка файлов
         run: |
           mkdir _site
           cp -r frontend/* _site/
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-8)
+          python3 -c '
+          import re, sys
+          ver = sys.argv[1]
+          files = [
+              "_site/index.html",
+              "_site/games/2048v2/index.html",
+              "_site/games/minesweeper/index.html",
+          ]
+          pattern = re.compile(r"""((?:src|href)=["\x27])((?:\.\./)*[^"\x27:?#]+\.(?:js|css))(["\x27])""")
+          for path in files:
+              with open(path, "r", encoding="utf-8") as f:
+                  html = f.read()
+              new_html = pattern.sub(rf"\1\2?v={ver}\3", html)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(new_html)
+          print(f"Cache-busting applied: v={ver}")
+          ' "$SHORT_SHA"
 
       - name: Загружаем файлы сайта
         uses: actions/upload-pages-artifact@v3
