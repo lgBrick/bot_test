@@ -21,31 +21,50 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // === КОНСТАНТЫ ===
+    const GAME_ID = '2048';
+    const GAME_MODE = 'classic';
     const KEYS = {
         BEST_SCORE: '2048_best_score_v2', // v2 чтобы не конфликтовать со старыми
         GAME_STATE: '2048_game_state_v2'
     };
 
+    const LB = window.ArcadeLeaderboard;
+    let lastSubmittedScore = 0;
+
     window.reset2048Progress = function(callback) {
         console.log('[2048] Resetting progress...');
 
-        // 1. Очистка LocalStorage
+        // 1. Очистка LocalStorage и флага миграции
         localStorage.removeItem(KEYS.BEST_SCORE);
         localStorage.removeItem(KEYS.GAME_STATE);
+        lastSubmittedScore = 0;
+        if (LB) LB.clearMigrationFlags(GAME_ID, [GAME_MODE]);
 
-        // 2. Очистка CloudStorage
+        // 2. Удаление старых ключей из CloudStorage (если остались) и рекорда из общей таблицы
+        const tasks = [];
         if (cloudStorage) {
-            cloudStorage.removeItems([KEYS.BEST_SCORE, KEYS.GAME_STATE], (err) => {
-                if (err) console.error('Cloud clear error:', err);
-                if (callback) callback();
-            });
-        } else {
-            if (callback) callback();
+            tasks.push(new Promise((resolve) => {
+                cloudStorage.removeItems([KEYS.BEST_SCORE, KEYS.GAME_STATE], (err) => {
+                    if (err) console.error('Cloud clear error:', err);
+                    resolve();
+                });
+            }));
+        }
+        if (LB && LB.isConfigured()) {
+            tasks.push(LB.deleteGames([GAME_ID]).catch((err) => {
+                console.error('Leaderboard clear error:', err);
+            }));
         }
 
-        // Обнуление UI если нужно (можно просто перезагрузить страницу)
+        Promise.all(tasks).then(() => {
+            if (callback) callback();
+        });
+
+        // Обнуление UI если нужно
         const bestScoreEl = document.getElementById('menu-best-score');
-        if(bestScoreEl) bestScoreEl.innerText = '0';
+        if (bestScoreEl) bestScoreEl.innerText = '0';
+        const gameBestEl = document.getElementById('game-best-score');
+        if (gameBestEl) gameBestEl.innerText = '0';
     };
 
     // === UI Elements ===
@@ -58,6 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
             bestScore: document.getElementById('menu-best-score'),
             btnContinue: document.getElementById('btn-continue'),
             btnNew: document.getElementById('btn-new-game'),
+            btnLeaderboard: document.getElementById('btn-leaderboard'),
             btnHelp: document.getElementById('btn-help')
         },
         game: {
@@ -77,55 +97,66 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    // === STORAGE MANAGER (С ОБЛАКОМ) ===
+    // === STORAGE MANAGER (Единый источник правды: YDB, localStorage как быстрый кэш) ===
     const StorageManager = {
-        // Получить локальный рекорд
+        // Получить локальный кэш рекорда
         getLocalBest() {
-            return parseInt(localStorage.getItem(KEYS.BEST_SCORE)) || 0;
+            return parseInt(localStorage.getItem(KEYS.BEST_SCORE), 10) || 0;
         },
 
-        // Сохранить рекорд (Локально + Облако)
-        setBestScore(score) {
+        // Обновить локальный кэш (без спама в сеть на каждом ходе)
+        setLocalBest(score) {
             const current = this.getLocalBest();
             if (score > current) {
-                // 1. Локально
                 localStorage.setItem(KEYS.BEST_SCORE, score);
-
-                // 2. Облако
-                if (cloudStorage) {
-                    cloudStorage.setItem(KEYS.BEST_SCORE, score.toString(), (err) => {
-                        if(!err) console.log('Cloud Saved:', score);
-                    });
-                }
             }
         },
 
-        // Синхронизация при старте
+        // Отправить лучший счёт на сервер (YDB)
+        async flushBestToServer() {
+            const best = this.getLocalBest();
+            if (!LB || !LB.isConfigured() || best <= 0 || best <= lastSubmittedScore) {
+                return;
+            }
+            try {
+                const res = await LB.submitScore(GAME_ID, GAME_MODE, best);
+                if (res && !res.skipped) {
+                    lastSubmittedScore = best;
+                    if (res.leaderboard && res.leaderboard.me) {
+                        const remoteBest = res.leaderboard.me.score;
+                        if (remoteBest > best) {
+                            localStorage.setItem(KEYS.BEST_SCORE, remoteBest);
+                            lastSubmittedScore = remoteBest;
+                            UI.menu.bestScore.innerText = remoteBest;
+                            UI.game.bestScore.innerText = remoteBest;
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn('[2048] Leaderboard submit failed:', err.message);
+            }
+        },
+
+        // Синхронизация при старте (одноразовая миграция из старого CloudStorage -> YDB)
         sync(callback) {
             const local = this.getLocalBest();
-            // Сразу показываем локальный
-            if(callback) callback(local);
+            if (callback) callback(local);
 
-            if (cloudStorage) {
-                cloudStorage.getItem(KEYS.BEST_SCORE, (err, val) => {
-                    if (!err && val) {
-                        const cloudVal = parseInt(val);
-                        console.log(`Sync: Local=${local}, Cloud=${cloudVal}`);
+            if (!LB) return;
 
-                        if (cloudVal > local) {
-                            // Облако круче -> обновляем локалку
-                            localStorage.setItem(KEYS.BEST_SCORE, cloudVal);
-                            if(callback) callback(cloudVal);
-                        } else if (local > cloudVal) {
-                            // Локалка круче -> пушим в облако
-                            cloudStorage.setItem(KEYS.BEST_SCORE, local.toString());
-                        }
-                    } else if (!err && !val && local > 0) {
-                         // В облаке пусто, а локально есть -> пушим
-                         cloudStorage.setItem(KEYS.BEST_SCORE, local.toString());
+            LB.syncPersonalBest({
+                game: GAME_ID,
+                mode: GAME_MODE,
+                cloudKey: KEYS.BEST_SCORE,
+                localKey: KEYS.BEST_SCORE,
+                direction: 'desc',
+                onBest: (val, meta) => {
+                    if (meta && meta.source === 'remote' && val > lastSubmittedScore) {
+                        lastSubmittedScore = val;
                     }
-                });
-            }
+                    if (callback) callback(val);
+                }
+            });
         },
 
         getState() {
@@ -338,7 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         updateScoreUI() {
             UI.game.score.innerText = this.score;
-            StorageManager.setBestScore(this.score);
+            StorageManager.setLocalBest(this.score);
             UI.game.bestScore.innerText = Math.max(this.score, StorageManager.getLocalBest());
         }
 
@@ -352,6 +383,8 @@ document.addEventListener('DOMContentLoaded', () => {
         gameOver() {
             UI.game.msg.innerHTML = `Игра окончена!<br>Счет: ${this.score}`;
             UI.game.gameOver.classList.add('active');
+            StorageManager.setLocalBest(this.score);
+            StorageManager.flushBestToServer();
             StorageManager.clearState();
             if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
         }
@@ -432,6 +465,30 @@ document.addEventListener('DOMContentLoaded', () => {
         showGame(false);
     });
 
+    // Кнопка таблицы рекордов
+    if (UI.menu.btnLeaderboard) {
+        UI.menu.btnLeaderboard.addEventListener('click', () => {
+            if (!LB) return;
+            LB.openModal({
+                game: GAME_ID,
+                title: 'Рекорды • 2048',
+                initialMode: GAME_MODE,
+                tabs: [
+                    {
+                        mode: GAME_MODE,
+                        label: 'Классика',
+                        getLocalBest: () => {
+                            const val = StorageManager.getLocalBest();
+                            return val > 0 ? val : null;
+                        }
+                    }
+                ],
+                formatValue: (val) => LB.formatScore(val),
+                onBeforeLoad: () => StorageManager.flushBestToServer()
+            });
+        });
+    }
+
     // HELP LOGIC
     UI.menu.btnHelp.addEventListener('click', () => {
         if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
@@ -446,16 +503,23 @@ document.addEventListener('DOMContentLoaded', () => {
     // Кнопки в игре
     UI.game.btnBack.addEventListener('click', () => {
         if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+        StorageManager.flushBestToServer();
         showMenu();
     });
 
     UI.game.btnRestart.addEventListener('click', () => {
         if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
-        tg.showConfirm('Начать новую игру?', (ok) => { if(ok) game.startNew(); });
+        tg.showConfirm('Начать новую игру?', (ok) => {
+            if (ok) {
+                StorageManager.flushBestToServer();
+                game.startNew();
+            }
+        });
     });
 
     UI.game.btnRetry.addEventListener('click', () => {
         if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+        StorageManager.flushBestToServer();
         game.startNew();
     });
 

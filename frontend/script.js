@@ -27,6 +27,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 categories: ["Головоломки", "Классика"],
                 icon: "https://cdn-icons-png.flaticon.com/128/1475/1475323.png",
                 url: "games/minesweeper/index.html",
+                leaderboardId: "minesweeper",
+                leaderboardModes: ['beginner', 'amateur', 'expert'],
                 storageKeys: [
                     'mines_best_beginner_v1',
                     'mines_best_amateur_v1',
@@ -39,6 +41,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 categories: ["Новые", "Головоломки"],
                 icon: "icons/2048.png",
                 url: "games/2048v2/index.html",
+                leaderboardId: "2048",
+                leaderboardModes: ['classic'],
                 // Здесь указываем ключи, которые мы прописали в коде самой игры
                 storageKeys: ['2048_best_score_v2', '2048_game_state_v2']
             }
@@ -199,7 +203,6 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         // Основная логика удаления
-        // Основная логика удаления
         confirmResetBtn.addEventListener('click', () => {
             triggerHaptic('heavy');
 
@@ -211,32 +214,39 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
 
-            // Находим выбранные игры
             const selectedGames = games.filter(g => selectedIds.includes(g.id));
-
-            // Массив промисов для отслеживания удаления из Cloud
-            const cloudPromises = [];
-
-            // Собираем все ключи для удаления из Cloud в один список (оптимизация)
+            const LB = window.ArcadeLeaderboard;
+            const tasks = [];
             let allCloudKeysToRemove = [];
+            const leaderboardGamesToDelete = [];
+            let remoteDeleteFailed = false;
+
+            confirmResetBtn.disabled = true;
 
             selectedGames.forEach(game => {
                 if (game.storageKeys && game.storageKeys.length > 0) {
                     // 1. Удаляем из LocalStorage браузера
                     game.storageKeys.forEach(key => {
-                        console.log('Deleting Local:', key); // Лог для проверки
+                        console.log('Deleting Local:', key);
                         localStorage.removeItem(key);
                     });
 
-                    // Собираем ключи для облака
+                    // Собираем старые ключи для подчистки CloudStorage
                     allCloudKeysToRemove = allCloudKeysToRemove.concat(game.storageKeys);
+                }
+
+                if (game.leaderboardId) {
+                    leaderboardGamesToDelete.push(game.leaderboardId);
+                    if (LB) {
+                        LB.clearMigrationFlags(game.leaderboardId, game.leaderboardModes || []);
+                    }
                 }
             });
 
-            // 2. Удаляем из CloudStorage одной пачкой (если есть ключи)
+            // 2. Подчищаем старые записи в CloudStorage (чтобы не мигрировали обратно)
             if (allCloudKeysToRemove.length > 0 && tg.CloudStorage && tg.isVersionAtLeast('6.9')) {
-                const p = new Promise((resolve) => {
-                    tg.CloudStorage.removeItems(allCloudKeysToRemove, (err, result) => {
+                tasks.push(new Promise((resolve) => {
+                    tg.CloudStorage.removeItems(allCloudKeysToRemove, (err) => {
                         if (err) {
                             console.error('Ошибка Cloud:', err);
                         } else {
@@ -244,21 +254,30 @@ document.addEventListener("DOMContentLoaded", () => {
                         }
                         resolve();
                     });
-                });
-                cloudPromises.push(p);
+                }));
             }
 
-            // Ждем завершения (или сразу закрываем, если облака нет)
-            Promise.all(cloudPromises).then(() => {
-                tg.showAlert(`Прогресс сброшен для ${selectedGames.length} игр(ы).`);
+            // 3. Удаляем рекорды игрока из общей таблицы (YDB)
+            if (leaderboardGamesToDelete.length > 0 && LB && LB.isConfigured()) {
+                tasks.push(
+                    LB.deleteGames(leaderboardGamesToDelete).catch((err) => {
+                        remoteDeleteFailed = true;
+                        console.error('Ошибка удаления из таблицы рекордов:', err);
+                    })
+                );
+            }
 
-                // Снимаем выделение и закрываем
+            Promise.all(tasks).then(() => {
+                confirmResetBtn.disabled = false;
+
+                if (remoteDeleteFailed) {
+                    tg.showAlert(`Локальный прогресс сброшен (${selectedGames.length} игр(ы)), но не удалось удалить записи из таблицы рекордов. Проверьте интернет и попробуйте позже.`);
+                } else {
+                    tg.showAlert(`Прогресс и рекорды сброшены для ${selectedGames.length} игр(ы).`);
+                }
+
                 deselectAllBtn.click();
                 resetModal.classList.add('hidden');
-
-                // ОПЦИОНАЛЬНО: Перезагрузить iframe игры, если она открыта,
-                // чтобы сброс применился визуально сразу, если вы находитесь внутри игры
-                // Но так как мы в меню, это не обязательно.
             });
         });
 

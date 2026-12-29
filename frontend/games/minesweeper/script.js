@@ -60,6 +60,10 @@ document.addEventListener('DOMContentLoaded', () => {
         expert: { rows: 16, cols: 30, mines: 99 }
     };
 
+    const GAME_ID = 'minesweeper';
+    const MODES = ['beginner', 'amateur', 'expert'];
+    const LB = window.ArcadeLeaderboard;
+
     const KEYS = {
         BEGINNER: 'mines_best_beginner_v1',
         AMATEUR: 'mines_best_amateur_v1',
@@ -71,22 +75,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const keysToRemove = Object.values(KEYS);
 
-        // 1. Очистка LocalStorage
+        // 1. Очистка LocalStorage и флагов миграции
         keysToRemove.forEach(key => {
             localStorage.removeItem(key);
         });
+        if (LB) LB.clearMigrationFlags(GAME_ID, MODES);
 
-        // 2. Очистка CloudStorage
+        // 2. Очистка старых ключей CloudStorage и удаление из общей таблицы
+        const tasks = [];
         if (cloudStorage) {
-            cloudStorage.removeItems(keysToRemove, (err) => {
-                if (err) console.error('Cloud clear error:', err);
-                else console.log('Cloud data cleared');
-
-                if (callback) callback();
-            });
-        } else {
-            if (callback) callback();
+            tasks.push(new Promise((resolve) => {
+                cloudStorage.removeItems(keysToRemove, (err) => {
+                    if (err) console.error('Cloud clear error:', err);
+                    else console.log('Cloud data cleared');
+                    resolve();
+                });
+            }));
         }
+        if (LB && LB.isConfigured()) {
+            tasks.push(LB.deleteGames([GAME_ID]).catch((err) => {
+                console.error('Leaderboard clear error:', err);
+            }));
+        }
+
+        Promise.all(tasks).then(() => {
+            if (callback) callback();
+        });
 
         // Обновляем UI, если мы находимся на экране меню
         setTimeout(() => {
@@ -105,8 +119,8 @@ document.addEventListener('DOMContentLoaded', () => {
         getLocalBest(mode) {
             const key = this.getKey(mode);
             if (!key) return null;
-            const val = parseInt(localStorage.getItem(key));
-            return isNaN(val) ? null : val;
+            const val = parseInt(localStorage.getItem(key), 10);
+            return isNaN(val) || val <= 0 ? null : val;
         },
 
         saveScore(mode, timeMs) {
@@ -116,67 +130,51 @@ document.addEventListener('DOMContentLoaded', () => {
             log(`Attempt save ${mode}: ${timeMs}`);
 
             let localBest = this.getLocalBest(mode);
-            if (localBest === null || timeMs < localBest) {
-                localStorage.setItem(key, timeMs);
+            const isNewLocalBest = localBest === null || timeMs < localBest;
+            if (isNewLocalBest) {
+                localStorage.setItem(key, Math.round(timeMs));
                 log(`Local saved new best: ${timeMs}`);
-                localBest = timeMs;
                 updateMenuScores();
             }
 
-            if (cloudStorage) {
-                cloudStorage.getItem(key, (err, val) => {
-                    if (err) return;
-
-                    const cloudBest = val ? parseInt(val) : null;
-                    if (cloudBest === null || timeMs < cloudBest) {
-                        cloudStorage.setItem(key, timeMs.toString(), (err) => {
-                            if (!err) log(`Cloud saved new best: ${timeMs}`);
-                        });
-                    }
-                });
+            if (LB && LB.isConfigured()) {
+                LB.submitScore(GAME_ID, mode, Math.round(timeMs))
+                    .then((res) => {
+                        if (res && res.leaderboard && res.leaderboard.me) {
+                            const remoteBest = res.leaderboard.me.score;
+                            const curLocal = this.getLocalBest(mode);
+                            if (curLocal === null || remoteBest < curLocal) {
+                                localStorage.setItem(key, remoteBest);
+                                updateMenuScores();
+                            }
+                        }
+                    })
+                    .catch((err) => {
+                        log('Leaderboard submit error: ' + err.message);
+                    });
             }
         },
 
         syncScores(callback) {
-            const modes = ['beginner', 'amateur', 'expert'];
-            let processed = 0;
+            if (!LB) {
+                if (callback) callback();
+                return;
+            }
 
-            const checkDone = () => {
-                processed++;
-                if (processed === modes.length && callback) {
-                    callback();
-                }
-            };
-
-            modes.forEach(mode => {
+            Promise.all(MODES.map((mode) => {
                 const key = this.getKey(mode);
-                let localVal = this.getLocalBest(mode);
-
-                if (cloudStorage) {
-                    cloudStorage.getItem(key, (err, cloudStr) => {
-                        if (!err && cloudStr) {
-                            let cloudVal = parseInt(cloudStr);
-                            log(`Sync ${mode}: Local=${localVal}, Cloud=${cloudVal}`);
-
-                            if (!isNaN(cloudVal)) {
-                                if (localVal === null) {
-                                    localStorage.setItem(key, cloudVal);
-                                } else if (cloudVal < localVal) {
-                                    localStorage.setItem(key, cloudVal);
-                                } else if (localVal < cloudVal) {
-                                    cloudStorage.setItem(key, localVal.toString());
-                                }
-                            }
-                        } else {
-                            if (localVal !== null) {
-                                cloudStorage.setItem(key, localVal.toString());
-                            }
-                        }
-                        checkDone();
-                    });
-                } else {
-                    checkDone();
-                }
+                return LB.syncPersonalBest({
+                    game: GAME_ID,
+                    mode,
+                    cloudKey: key,
+                    localKey: key,
+                    direction: 'asc',
+                    onBest: () => {
+                        updateMenuScores();
+                    }
+                });
+            })).then(() => {
+                if (callback) callback();
             });
         }
     };
@@ -201,7 +199,8 @@ document.addEventListener('DOMContentLoaded', () => {
             r: document.getElementById('custom-rows'),
             m: document.getElementById('custom-mines')
         },
-        // Элементы помощи
+        // Элементы помощи и рекордов
+        leaderboardBtn: document.getElementById('leaderboard-btn'),
         helpBtn: document.getElementById('help-btn'),
         helpOverlay: document.getElementById('help-overlay'),
         helpClose: document.getElementById('help-close-btn')
@@ -245,6 +244,35 @@ document.addEventListener('DOMContentLoaded', () => {
         UI.overlayRestart.onclick = () => { haptic('medium'); restartGame(); };
         UI.backBtn.onclick = () => { haptic('light'); showMenu(); };
         UI.overlayMenu.onclick = () => { haptic('light'); showMenu(); };
+
+        // === ТАБЛИЦА РЕКОРДОВ ===
+        if (UI.leaderboardBtn && LB) {
+            UI.leaderboardBtn.onclick = () => {
+                LB.openModal({
+                    game: GAME_ID,
+                    title: 'Рекорды • Сапер',
+                    initialMode: 'beginner',
+                    tabs: [
+                        {
+                            mode: 'beginner',
+                            label: 'Новичок',
+                            getLocalBest: () => StorageManager.getLocalBest('beginner')
+                        },
+                        {
+                            mode: 'amateur',
+                            label: 'Любитель',
+                            getLocalBest: () => StorageManager.getLocalBest('amateur')
+                        },
+                        {
+                            mode: 'expert',
+                            label: 'Эксперт',
+                            getLocalBest: () => StorageManager.getLocalBest('expert')
+                        }
+                    ],
+                    formatValue: (val) => formatTime(val)
+                });
+            };
+        }
 
         // === ЛОГИКА ПОМОЩИ ===
         UI.helpBtn.onclick = () => {

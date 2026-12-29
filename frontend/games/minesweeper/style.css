@@ -135,6 +135,12 @@ input:focus { box-shadow: 0 0 0 2px var(--button-color); }
     transition: transform 0.1s, opacity 0.2s;
 }
 .action-btn:active { transform: scale(0.98); opacity: 0.9; }
+.leaderboard-btn {
+    background: var(--bg-color);
+    color: var(--link-color);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    margin-bottom: 18px;
+}
 .text-btn {
     background: none; border: none; color: var(--link-color);
     font-size: 17px; padding: 12px; cursor: pointer; font-weight: 500;
