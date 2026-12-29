@@ -95,6 +95,14 @@
         return `${MIGRATION_PREFIX}${game}_${mode}`;
     }
 
+    function markMigrated(game, modes) {
+        (modes || []).forEach(mode => {
+            try {
+                localStorage.setItem(getMigrationKey(game, mode), '1');
+            } catch (e) { }
+        });
+    }
+
     function clearMigrationFlags(game, modes) {
         (modes || []).forEach(mode => {
             try {
@@ -132,6 +140,7 @@
             const response = await fetch(url, {
                 method,
                 headers,
+                cache: 'no-store',
                 body: body !== null ? JSON.stringify(body) : undefined,
                 signal: controller ? controller.signal : undefined
             });
@@ -180,7 +189,7 @@
         if (!Array.isArray(games) || games.length === 0) {
             return { skipped: true, reason: 'EMPTY' };
         }
-        return apiRequest('DELETE', { body: { games } });
+        return apiRequest('DELETE', { query: { games: games.join(',') } });
     }
 
     function readLegacyCloudValue(cloudKey) {
@@ -734,6 +743,7 @@
         getUser,
         formatTime,
         formatScore,
+        markMigrated,
         clearMigrationFlags,
         fetchLeaderboard,
         submitScore,

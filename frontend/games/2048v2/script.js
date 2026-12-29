@@ -31,14 +31,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const LB = window.ArcadeLeaderboard;
     let lastSubmittedScore = 0;
 
-    window.reset2048Progress = function(callback) {
+    window.reset2048Progress = function (callback) {
         console.log('[2048] Resetting progress...');
 
         // 1. Очистка LocalStorage и флага миграции
         localStorage.removeItem(KEYS.BEST_SCORE);
         localStorage.removeItem(KEYS.GAME_STATE);
         lastSubmittedScore = 0;
-        if (LB) LB.clearMigrationFlags(GAME_ID, [GAME_MODE]);
+        if (LB) LB.markMigrated(GAME_ID, [GAME_MODE]);
 
         // 2. Удаление старых ключей из CloudStorage (если остались) и рекорда из общей таблицы
         const tasks = [];
@@ -210,7 +210,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         serialize() { return { x: this.x, y: this.y, value: this.value }; }
-        remove() { if(this.element.parentNode) this.element.parentNode.removeChild(this.element); }
+        remove() { if (this.element.parentNode) this.element.parentNode.removeChild(this.element); }
     }
 
     // === ДВИЖОК ИГРЫ ===
@@ -274,14 +274,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         addTile() {
-            if(this.tiles.length >= 16) return;
+            if (this.tiles.length >= 16) return;
             const avail = [];
-            for(let x=0; x<4; x++) for(let y=0; y<4; y++)
-                if(!this.tiles.find(t=>t.x===x && t.y===y && !t.mergedToRemove)) avail.push({x,y});
+            for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++)
+                if (!this.tiles.find(t => t.x === x && t.y === y && !t.mergedToRemove)) avail.push({ x, y });
 
-            if(avail.length) {
-                const pos = avail[Math.floor(Math.random()*avail.length)];
-                this.tiles.push(new Tile(UI.game.tileContainer, Math.random()<.9?2:4, pos.x, pos.y, this.cellSize, this.gap));
+            if (avail.length) {
+                const pos = avail[Math.floor(Math.random() * avail.length)];
+                this.tiles.push(new Tile(UI.game.tileContainer, Math.random() < .9 ? 2 : 4, pos.x, pos.y, this.cellSize, this.gap));
             }
         }
 
@@ -292,53 +292,55 @@ document.addEventListener('DOMContentLoaded', () => {
                 !UI.help.overlay.classList.contains('hidden') ||
                 this.isAnimating) return;
 
-            const vecs = { 'ArrowUp':{x:0,y:-1}, 'ArrowDown':{x:0,y:1}, 'ArrowLeft':{x:-1,y:0}, 'ArrowRight':{x:1,y:0} };
+            const vecs = { 'ArrowUp': { x: 0, y: -1 }, 'ArrowDown': { x: 0, y: 1 }, 'ArrowLeft': { x: -1, y: 0 }, 'ArrowRight': { x: 1, y: 0 } };
             const v = vecs[dir];
-            if(!v) return;
+            if (!v) return;
 
             let moved = false;
             this.tiles.forEach(t => { t.mergedFrom = null; t.element.classList.remove('tile-merged'); });
 
-            const xs = v.x===1?[3,2,1,0]:[0,1,2,3];
-            const ys = v.y===1?[3,2,1,0]:[0,1,2,3];
+            const xs = v.x === 1 ? [3, 2, 1, 0] : [0, 1, 2, 3];
+            const ys = v.y === 1 ? [3, 2, 1, 0] : [0, 1, 2, 3];
 
-            xs.forEach(x => { ys.forEach(y => {
-                const t = this.tiles.find(tile => tile.x===x && tile.y===y && !tile.mergedToRemove);
-                if(t) {
-                    let cell = {x:t.x, y:t.y}, next;
-                    while(true) {
-                        next = {x:cell.x+v.x, y:cell.y+v.y};
-                        if(next.x<0||next.x>3||next.y<0||next.y>3) break;
-                        const other = this.tiles.find(o => o.x===next.x && o.y===next.y && !o.mergedToRemove);
-                        if(other) {
-                            if(other.value===t.value && !other.mergedFrom) {
-                                const merged = new Tile(UI.game.tileContainer, t.value*2, next.x, next.y, this.cellSize, this.gap, false, true);
-                                merged.element.style.opacity = '0';
-                                merged.mergedFrom = true;
-                                t.mergedToRemove = true;
-                                other.mergedToRemove = true;
-                                t.element.style.zIndex = 100;
-                                t.x = next.x; t.y = next.y;
-                                t.updatePosition();
-                                this.tiles.push(merged);
-                                this.score += merged.value;
-                                moved = true;
+            xs.forEach(x => {
+                ys.forEach(y => {
+                    const t = this.tiles.find(tile => tile.x === x && tile.y === y && !tile.mergedToRemove);
+                    if (t) {
+                        let cell = { x: t.x, y: t.y }, next;
+                        while (true) {
+                            next = { x: cell.x + v.x, y: cell.y + v.y };
+                            if (next.x < 0 || next.x > 3 || next.y < 0 || next.y > 3) break;
+                            const other = this.tiles.find(o => o.x === next.x && o.y === next.y && !o.mergedToRemove);
+                            if (other) {
+                                if (other.value === t.value && !other.mergedFrom) {
+                                    const merged = new Tile(UI.game.tileContainer, t.value * 2, next.x, next.y, this.cellSize, this.gap, false, true);
+                                    merged.element.style.opacity = '0';
+                                    merged.mergedFrom = true;
+                                    t.mergedToRemove = true;
+                                    other.mergedToRemove = true;
+                                    t.element.style.zIndex = 100;
+                                    t.x = next.x; t.y = next.y;
+                                    t.updatePosition();
+                                    this.tiles.push(merged);
+                                    this.score += merged.value;
+                                    moved = true;
+                                }
+                                break;
                             }
-                            break;
+                            cell = next;
                         }
-                        cell = next;
+                        if ((cell.x !== t.x || cell.y !== t.y) && !t.mergedToRemove) {
+                            t.x = cell.x; t.y = cell.y; t.updatePosition(); moved = true;
+                        }
                     }
-                    if((cell.x!==t.x || cell.y!==t.y) && !t.mergedToRemove) {
-                        t.x = cell.x; t.y = cell.y; t.updatePosition(); moved = true;
-                    }
-                }
-            })});
+                })
+            });
 
-            if(moved) {
+            if (moved) {
                 this.isAnimating = true;
                 this.updateScoreUI();
                 setTimeout(() => {
-                    this.tiles.forEach(t => { if(t.mergedToRemove) t.remove() });
+                    this.tiles.forEach(t => { if (t.mergedToRemove) t.remove() });
                     this.tiles = this.tiles.filter(t => !t.mergedToRemove);
                     this.tiles.forEach(t => {
                         if (t.mergedFrom) {
@@ -350,18 +352,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     this.addTile();
                     this.save();
                     this.isAnimating = false;
-                    if(!this.movesAvailable()) this.gameOver();
+                    if (!this.movesAvailable()) this.gameOver();
                 }, 100);
             }
         }
 
         movesAvailable() {
-            if(this.tiles.length<16) return true;
-            for(let t of this.tiles) {
-                for(let d of ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight']) {
-                    const v = { 'ArrowUp':{x:0,y:-1}, 'ArrowDown':{x:0,y:1}, 'ArrowLeft':{x:-1,y:0}, 'ArrowRight':{x:1,y:0} }[d];
-                    const o = this.tiles.find(k => k.x===t.x+v.x && k.y===t.y+v.y && !k.mergedToRemove);
-                    if(o && o.value===t.value) return true;
+            if (this.tiles.length < 16) return true;
+            for (let t of this.tiles) {
+                for (let d of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+                    const v = { 'ArrowUp': { x: 0, y: -1 }, 'ArrowDown': { x: 0, y: 1 }, 'ArrowLeft': { x: -1, y: 0 }, 'ArrowRight': { x: 1, y: 0 } }[d];
+                    const o = this.tiles.find(k => k.x === t.x + v.x && k.y === t.y + v.y && !k.mergedToRemove);
+                    if (o && o.value === t.value) return true;
                 }
             }
             return false;
@@ -393,9 +395,9 @@ document.addEventListener('DOMContentLoaded', () => {
             document.addEventListener('keydown', e => {
                 // Карта клавиш: Стрелки + WASD (по физическому коду клавиши)
                 const map = {
-                    'ArrowUp': 'ArrowUp',    'KeyW': 'ArrowUp',
-                    'ArrowDown': 'ArrowDown',  'KeyS': 'ArrowDown',
-                    'ArrowLeft': 'ArrowLeft',  'KeyA': 'ArrowLeft',
+                    'ArrowUp': 'ArrowUp', 'KeyW': 'ArrowUp',
+                    'ArrowDown': 'ArrowDown', 'KeyS': 'ArrowDown',
+                    'ArrowLeft': 'ArrowLeft', 'KeyA': 'ArrowLeft',
                     'ArrowRight': 'ArrowRight', 'KeyD': 'ArrowRight'
                 };
 
@@ -413,16 +415,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let sx, sy;
             const c = UI.game.container;
-            c.addEventListener('touchstart', e => { sx=e.touches[0].clientX; sy=e.touches[0].clientY; }, {passive:false});
-            c.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
+            c.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: false });
+            c.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
             c.addEventListener('touchend', e => {
-                if(!sx||!sy) return;
-                const dx=e.changedTouches[0].clientX-sx, dy=e.changedTouches[0].clientY-sy;
-                if(Math.max(Math.abs(dx),Math.abs(dy))>30) {
-                    if(Math.abs(dx)>Math.abs(dy)) this.move(dx>0?'ArrowRight':'ArrowLeft');
-                    else this.move(dy>0?'ArrowDown':'ArrowUp');
+                if (!sx || !sy) return;
+                const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+                if (Math.max(Math.abs(dx), Math.abs(dy)) > 30) {
+                    if (Math.abs(dx) > Math.abs(dy)) this.move(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
+                    else this.move(dy > 0 ? 'ArrowDown' : 'ArrowUp');
                 }
-                sx=null; sy=null;
+                sx = null; sy = null;
             });
         }
     }
@@ -456,12 +458,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Обработчики кнопок
     UI.menu.btnNew.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
         showGame(true);
     });
 
     UI.menu.btnContinue.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
         showGame(false);
     });
 
@@ -491,24 +493,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // HELP LOGIC
     UI.menu.btnHelp.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
         UI.help.overlay.classList.remove('hidden');
     });
 
     UI.help.closeBtn.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
         UI.help.overlay.classList.add('hidden');
     });
 
     // Кнопки в игре
     UI.game.btnBack.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
         StorageManager.flushBestToServer();
         showMenu();
     });
 
     UI.game.btnRestart.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
         tg.showConfirm('Начать новую игру?', (ok) => {
             if (ok) {
                 StorageManager.flushBestToServer();
@@ -518,7 +520,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     UI.game.btnRetry.addEventListener('click', () => {
-        if(tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+        if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
         StorageManager.flushBestToServer();
         game.startNew();
     });

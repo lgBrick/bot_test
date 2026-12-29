@@ -71,6 +71,7 @@ def _cors_headers(origin):
         "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
         "Access-Control-Max-Age": "86400",
+        "Cache-Control": "no-store",
         "Content-Type": "application/json; charset=utf-8",
     }
 
@@ -412,16 +413,22 @@ def _upsert_score_tx(session, game, mode, direction, user, score):
 def _delete_games_tx(session, user_id, games):
     delete_query = session.prepare("""
         DECLARE $game AS Utf8;
+        DECLARE $mode AS Utf8;
         DECLARE $user_id AS Int64;
 
         DELETE FROM leaderboard
-        WHERE game = $game AND user_id = $user_id;
+        WHERE game = $game AND mode = $mode AND user_id = $user_id;
     """)
 
     tx = session.transaction(ydb.SerializableReadWrite())
     try:
         for game in games:
-            tx.execute(delete_query, {"$game": game, "$user_id": user_id})
+            modes = GAMES_CONFIG[game]["modes"].keys()
+            for mode in modes:
+                tx.execute(
+                    delete_query,
+                    {"$game": game, "$mode": mode, "$user_id": user_id},
+                )
         tx.commit()
     except Exception:
         tx.rollback()
@@ -497,12 +504,19 @@ def handler(event, context):
             if not user:
                 return _response(401, {"error": "Invalid Telegram initData"}, origin)
 
-            try:
-                body = _parse_json_body(event)
-            except (ValueError, TypeError):
-                return _response(400, {"error": "Invalid JSON body"}, origin)
+            params = event.get("queryStringParameters") or {}
+            raw_games = None
 
-            raw_games = body.get("games")
+            games_param = (params.get("games") or "").strip()
+            if games_param:
+                raw_games = [g.strip() for g in games_param.split(",") if g.strip()]
+            else:
+                try:
+                    body = _parse_json_body(event)
+                except (ValueError, TypeError):
+                    return _response(400, {"error": "Invalid JSON body"}, origin)
+                raw_games = body.get("games")
+
             if not isinstance(raw_games, list) or not raw_games:
                 return _response(400, {"error": "games must be a non-empty list"}, origin)
 

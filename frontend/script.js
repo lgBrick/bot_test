@@ -238,16 +238,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (game.leaderboardId) {
                     leaderboardGamesToDelete.push(game.leaderboardId);
                     if (LB) {
-                        LB.clearMigrationFlags(game.leaderboardId, game.leaderboardModes || []);
+                        // Помечаем миграцию завершённой, чтобы старый рекорд из CloudStorage не воскресал
+                        LB.markMigrated(game.leaderboardId, game.leaderboardModes || []);
                     }
                 }
             });
 
-            // 2. Подчищаем старые записи в CloudStorage (чтобы не мигрировали обратно)
+            // 2. Подчищаем старые записи в CloudStorage (чтобы не мигрировали обратно и на других устройствах)
+            let cloudClearFailed = false;
             if (allCloudKeysToRemove.length > 0 && tg.CloudStorage && tg.isVersionAtLeast('6.9')) {
                 tasks.push(new Promise((resolve) => {
                     tg.CloudStorage.removeItems(allCloudKeysToRemove, (err) => {
                         if (err) {
+                            cloudClearFailed = true;
                             console.error('Ошибка Cloud:', err);
                         } else {
                             console.log('Cloud cleared:', allCloudKeysToRemove);
@@ -258,27 +261,38 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             // 3. Удаляем рекорды игрока из общей таблицы (YDB)
+            let remoteSkippedReason = null;
             if (leaderboardGamesToDelete.length > 0 && LB && LB.isConfigured()) {
                 tasks.push(
-                    LB.deleteGames(leaderboardGamesToDelete).catch((err) => {
-                        remoteDeleteFailed = true;
-                        console.error('Ошибка удаления из таблицы рекордов:', err);
-                    })
+                    LB.deleteGames(leaderboardGamesToDelete)
+                        .then((res) => {
+                            if (res && res.skipped) {
+                                remoteSkippedReason = res.reason || 'SKIPPED';
+                            }
+                        })
+                        .catch((err) => {
+                            remoteDeleteFailed = true;
+                            console.error('Ошибка удаления из таблицы рекордов:', err);
+                        })
                 );
             }
 
             Promise.all(tasks).then(() => {
                 confirmResetBtn.disabled = false;
 
-                if (remoteDeleteFailed) {
-                    tg.showAlert(`Локальный прогресс сброшен (${selectedGames.length} игр(ы)), но не удалось удалить записи из таблицы рекордов. Проверьте интернет и попробуйте позже.`);
-                } else {
-                    tg.showAlert(`Прогресс и рекорды сброшены для ${selectedGames.length} игр(ы).`);
-                }
+                    if (remoteDeleteFailed || remoteSkippedReason || cloudClearFailed) {
+                        const details = [];
+                        if (cloudClearFailed) details.push('Telegram Cloud');
+                        if (remoteDeleteFailed) details.push('общая таблица (ошибка сети/сервера)');
+                        if (remoteSkippedReason) details.push(`общая таблица (${remoteSkippedReason})`);
+                        tg.showAlert(`Локальный прогресс сброшен (${selectedGames.length} игр(ы)), но не удалось очистить: ${details.join(', ')}.`);
+                    } else {
+                        tg.showAlert(`Прогресс и рекорды сброшены для ${selectedGames.length} игр(ы).`);
+                    }
 
-                deselectAllBtn.click();
-                resetModal.classList.add('hidden');
-            });
+                    deselectAllBtn.click();
+                    resetModal.classList.add('hidden');
+                });
         });
 
 

@@ -41,7 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (type === 'success') tg.HapticFeedback.notificationOccurred('success');
             if (type === 'error') tg.HapticFeedback.notificationOccurred('error');
             if (type === 'selection') tg.HapticFeedback.selectionChanged();
-        } catch(e) {}
+        } catch (e) { }
     }
 
     // Вспомогательная функция форматирования времени (MM:SS.ms)
@@ -70,7 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
         EXPERT: 'mines_best_expert_v1'
     };
 
-    window.resetMinesweeperProgress = function(callback) {
+    window.resetMinesweeperProgress = function (callback) {
         console.log('[Minesweeper] Resetting progress...');
 
         const keysToRemove = Object.values(KEYS);
@@ -79,7 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
         keysToRemove.forEach(key => {
             localStorage.removeItem(key);
         });
-        if (LB) LB.clearMigrationFlags(GAME_ID, MODES);
+        if (LB) LB.markMigrated(GAME_ID, MODES);
 
         // 2. Очистка старых ключей CloudStorage и удаление из общей таблицы
         const tasks = [];
@@ -377,9 +377,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 el.addEventListener('mousedown', (e) => handleMouse(e, cell));
                 el.addEventListener('contextmenu', (e) => { e.preventDefault(); });
 
-                el.addEventListener('touchstart', (e) => handleTouchStart(e, cell, el), {passive: false});
-                el.addEventListener('touchmove', (e) => handleTouchMove(e, el), {passive: false});
-                el.addEventListener('touchend', (e) => handleTouchEnd(e, cell, el), {passive: false});
+                el.addEventListener('touchstart', (e) => handleTouchStart(e, cell, el), { passive: false });
+                el.addEventListener('touchmove', (e) => handleTouchMove(e, el), { passive: false });
+                el.addEventListener('touchend', (e) => handleTouchEnd(e, cell, el), { passive: false });
 
                 UI.grid.appendChild(el);
             }
@@ -393,7 +393,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function placeMines(grid) {
         const { rows, cols, mines } = state.config;
         let placed = 0;
-        while(placed < mines) {
+        while (placed < mines) {
             let r = Math.floor(Math.random() * rows);
             let c = Math.floor(Math.random() * cols);
             if (!grid[r][c].isMine) {
@@ -521,7 +521,7 @@ document.addEventListener('DOMContentLoaded', () => {
             neighbors.forEach(n => {
                 if (!n.isOpen && !n.isFlagged) { openCell(n); triggered = true; }
             });
-            if(triggered) haptic('medium');
+            if (triggered) haptic('medium');
         } else {
             const el = document.getElementById(`c-${cell.r}-${cell.c}`);
             if (el) {
@@ -545,7 +545,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function checkWin() {
         const { rows, cols, mines } = state.config;
         let opened = 0;
-        state.grid.forEach(r => r.forEach(c => { if(c.isOpen) opened++; }));
+        state.grid.forEach(r => r.forEach(c => { if (c.isOpen) opened++; }));
         if (opened === (rows * cols - mines)) gameOver(true);
     }
 
@@ -574,10 +574,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function revealMinesWave() {
         let targets = [];
         state.grid.forEach(r => r.forEach(c => {
-            if (c.isMine && !c.isFlagged) targets.push({c, type: 'mine'});
-            else if (!c.isMine && c.isFlagged) targets.push({c, type: 'wrong'});
+            if (c.isMine && !c.isFlagged) targets.push({ c, type: 'mine' });
+            else if (!c.isMine && c.isFlagged) targets.push({ c, type: 'wrong' });
         }));
-        targets.sort((a,b) => (a.c.r + a.c.c) - (b.c.r + b.c.c));
+        targets.sort((a, b) => (a.c.r + a.c.c) - (b.c.r + b.c.c));
         targets.forEach((item, index) => {
             setTimeout(() => {
                 const el = document.getElementById(`c-${item.c.r}-${item.c.c}`);
@@ -604,11 +604,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function getNeighbors(grid, r, c) {
         let res = [];
-        for(let dr=-1; dr<=1; dr++) {
-            for(let dc=-1; dc<=1; dc++) {
-                if(dr==0 && dc==0) continue;
-                let nr = r+dr, nc = c+dc;
-                if(nr>=0 && nr<grid.length && nc>=0 && nc<grid[0].length) res.push(grid[nr][nc]);
+        for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+                if (dr == 0 && dc == 0) continue;
+                let nr = r + dr, nc = c + dc;
+                if (nr >= 0 && nr < grid.length && nc >= 0 && nc < grid[0].length) res.push(grid[nr][nc]);
             }
         }
         return res;
