@@ -187,8 +187,67 @@
         }
     }
 
-    async function fetchLeaderboard(game, mode) {
-        return apiRequest('GET', { query: { game, mode } });
+    function hapticNotify(type) {
+        const tg = getTelegramWebApp();
+        if (tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred) {
+            try {
+                tg.HapticFeedback.notificationOccurred(type || 'success');
+                return;
+            } catch (e) { }
+        }
+        haptic('light');
+    }
+
+    function askConfirm(message) {
+        return new Promise((resolve) => {
+            const tg = getTelegramWebApp();
+            if (tg && typeof tg.showConfirm === 'function') {
+                try {
+                    tg.showConfirm(message, (ok) => resolve(Boolean(ok)));
+                    return;
+                } catch (e) { }
+            }
+            resolve(window.confirm(message));
+        });
+    }
+
+    function showNotice(message) {
+        const tg = getTelegramWebApp();
+        if (tg && typeof tg.showAlert === 'function') {
+            try {
+                tg.showAlert(message);
+                return;
+            } catch (e) { }
+        }
+        window.alert(message);
+    }
+
+    async function fetchLeaderboard(game, mode, options = {}) {
+        const query = { game, mode };
+        if (options && options.all) {
+            query.all = '1';
+        }
+        return apiRequest('GET', { query });
+    }
+
+    async function adminDeleteRecord(game, mode, targetUserId) {
+        if (!isConfigured()) {
+            const err = new Error('NOT_CONFIGURED');
+            err.code = 'NOT_CONFIGURED';
+            throw err;
+        }
+        if (!getInitData()) {
+            const err = new Error('NO_INIT_DATA');
+            err.code = 'NO_INIT_DATA';
+            throw err;
+        }
+        return apiRequest('DELETE', {
+            query: {
+                game: String(game),
+                mode: String(mode),
+                target_user_id: String(targetUserId)
+            }
+        });
     }
 
     async function submitScore(game, mode, score) {
@@ -556,6 +615,83 @@
             .lb-footer-btn:active {
                 opacity: 0.75;
             }
+            .lb-footer-actions {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }
+            .lb-admin-toggle {
+                border: none;
+                border-radius: 10px;
+                padding: 9px 12px;
+                font-size: 13px;
+                font-weight: 600;
+                background: var(--tg-theme-secondary-bg-color, #f0f2f5);
+                color: var(--tg-theme-hint-color, #8e8e93);
+                cursor: pointer;
+                transition: background 0.18s ease, color 0.18s ease;
+            }
+            .lb-admin-toggle.active {
+                background: rgba(255, 59, 48, 0.14);
+                color: #ff3b30;
+            }
+            .lb-admin-bar {
+                padding: 10px 16px 0;
+            }
+            .lb-admin-search {
+                width: 100%;
+                box-sizing: border-box;
+                border: none;
+                border-radius: 10px;
+                padding: 9px 12px;
+                font-size: 14px;
+                background: var(--tg-theme-secondary-bg-color, #f0f2f5);
+                color: var(--tg-theme-text-color, #000000);
+                outline: none;
+            }
+            .lb-admin-search::placeholder {
+                color: var(--tg-theme-hint-color, #8e8e93);
+            }
+            .lb-admin-hint {
+                margin-top: 6px;
+                font-size: 11px;
+                color: var(--tg-theme-hint-color, #8e8e93);
+            }
+            .lb-name-wrap {
+                flex: 1;
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+            }
+            .lb-uid {
+                font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                font-size: 11px;
+                color: var(--tg-theme-hint-color, #8e8e93);
+            }
+            .lb-del-btn {
+                width: 30px;
+                height: 30px;
+                border: none;
+                border-radius: 8px;
+                background: rgba(255, 59, 48, 0.12);
+                color: #ff3b30;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-shrink: 0;
+                padding: 0;
+                transition: opacity 0.15s ease, transform 0.15s ease;
+            }
+            .lb-del-btn:active {
+                transform: scale(0.92);
+                opacity: 0.75;
+            }
+            .lb-del-btn:disabled {
+                opacity: 0.4;
+                cursor: default;
+            }
         `;
         document.head.appendChild(style);
     }
@@ -573,10 +709,17 @@
                     <button type="button" class="lb-close-x" aria-label="Закрыть">×</button>
                 </div>
                 <div class="lb-tabs" style="display:none;"></div>
+                <div class="lb-admin-bar" style="display:none;">
+                    <input type="search" class="lb-admin-search" placeholder="Поиск по имени или ID..." aria-label="Поиск игрока" />
+                    <div class="lb-admin-hint">Режим администратора: показаны все записи (до 200)</div>
+                </div>
                 <div class="lb-body"></div>
                 <div class="lb-footer">
                     <span class="lb-total"></span>
-                    <button type="button" class="lb-footer-btn">Закрыть</button>
+                    <div class="lb-footer-actions">
+                        <button type="button" class="lb-admin-toggle" style="display:none;">Админ</button>
+                        <button type="button" class="lb-footer-btn">Закрыть</button>
+                    </div>
                 </div>
             </div>
         `;
@@ -603,13 +746,27 @@
         return `<span class="lb-rank">${rank}</span>`;
     }
 
-    function renderRow(entry, formatFn, isMe) {
+    const TRASH_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>';
+
+    function renderRow(entry, formatFn, isMe, opts = {}) {
         const badge = isMe ? '<span class="lb-me-badge">Вы</span>' : '';
+        const safeName = maskPhoneNumbers(entry.name);
+        const showDelete = Boolean(opts.isAdmin && entry.userId !== undefined && entry.userId !== null);
+        const showUid = Boolean(opts.adminMode && entry.userId !== undefined && entry.userId !== null);
+        const uidLine = showUid ? `<div class="lb-uid">ID: ${escapeHtml(entry.userId)}</div>` : '';
+        const delBtn = showDelete
+            ? `<button type="button" class="lb-del-btn" data-uid="${escapeHtml(entry.userId)}" data-name="${escapeHtml(safeName)}" data-score="${escapeHtml(formatFn(entry.score))}" aria-label="Удалить рекорд">${TRASH_SVG}</button>`
+            : '';
+
         return `
             <div class="lb-row ${isMe ? 'is-me' : ''}">
                 ${renderRank(entry.rank)}
-                <div class="lb-name">${escapeHtml(maskPhoneNumbers(entry.name))}${badge}</div>
+                <div class="lb-name-wrap">
+                    <div class="lb-name">${escapeHtml(safeName)}${badge}</div>
+                    ${uidLine}
+                </div>
                 <div class="lb-score">${escapeHtml(formatFn(entry.score))}</div>
+                ${delBtn}
             </div>
         `;
     }
@@ -628,6 +785,9 @@
         const el = ensureModal();
         const titleEl = el.querySelector('.lb-title');
         const tabsEl = el.querySelector('.lb-tabs');
+        const adminBarEl = el.querySelector('.lb-admin-bar');
+        const adminSearchEl = el.querySelector('.lb-admin-search');
+        const adminToggleEl = el.querySelector('.lb-admin-toggle');
         const bodyEl = el.querySelector('.lb-body');
         const totalEl = el.querySelector('.lb-total');
 
@@ -635,8 +795,121 @@
         const formatFn = options.formatValue || formatScore;
         let currentMode = options.initialMode || (tabs[0] && tabs[0].mode) || 'classic';
         let reqToken = 0;
+        let isAdminUser = false;
+        let adminMode = false;
+        let lastData = null;
+
+        adminSearchEl.value = '';
+        adminBarEl.style.display = 'none';
+        adminToggleEl.style.display = 'none';
+        adminToggleEl.classList.remove('active');
+        adminToggleEl.textContent = 'Админ';
 
         titleEl.textContent = options.title || 'Таблица рекордов';
+
+        function updateAdminControls() {
+            if (!isAdminUser) {
+                adminToggleEl.style.display = 'none';
+                adminBarEl.style.display = 'none';
+                return;
+            }
+            adminToggleEl.style.display = 'inline-block';
+            adminToggleEl.classList.toggle('active', adminMode);
+            adminToggleEl.textContent = adminMode ? 'Топ-10' : 'Админ';
+            adminBarEl.style.display = adminMode ? 'block' : 'none';
+        }
+
+        function renderListFromData(data, mode) {
+            const top = (data && Array.isArray(data.top)) ? data.top : [];
+            const me = data ? data.me : null;
+            const total = (data && typeof data.total === 'number') ? data.total : top.length;
+
+            totalEl.textContent = total > 0 ? `Игроков: ${total}` : '';
+
+            let rowsToRender = top;
+            const query = adminMode ? adminSearchEl.value.trim().toLowerCase() : '';
+            if (query) {
+                rowsToRender = top.filter(row => {
+                    const name = maskPhoneNumbers(row.name).toLowerCase();
+                    const uid = String(row.userId || '');
+                    return name.includes(query) || uid.includes(query);
+                });
+            }
+
+            if (top.length === 0) {
+                bodyEl.innerHTML = `
+                    <div class="lb-state">
+                        <div>🏆</div>
+                        <div>Пока никто не поставил рекорд.<br>Станьте первым!</div>
+                    </div>
+                `;
+                return;
+            }
+
+            if (rowsToRender.length === 0) {
+                bodyEl.innerHTML = `
+                    <div class="lb-state">
+                        <div>Ничего не найдено по запросу.</div>
+                    </div>
+                `;
+                return;
+            }
+
+            const rowOpts = { isAdmin: isAdminUser, adminMode };
+            let html = '<div class="lb-list">';
+            html += rowsToRender.map(row => renderRow(row, formatFn, Boolean(row.isMe), rowOpts)).join('');
+
+            if (!adminMode && me && !top.some(r => r.isMe)) {
+                html += '<div class="lb-divider">• • •</div>';
+                html += renderRow(me, formatFn, true, rowOpts);
+            }
+            html += '</div>';
+
+            bodyEl.innerHTML = html;
+
+            if (isAdminUser) {
+                bodyEl.querySelectorAll('.lb-del-btn').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        const targetUid = btn.dataset.uid;
+                        const targetName = btn.dataset.name;
+                        const targetScore = btn.dataset.score;
+                        haptic('light');
+                        const confirmed = await askConfirm(
+                            `Удалить рекорд игрока «${targetName}» (ID ${targetUid}, счёт ${targetScore})?`
+                        );
+                        if (!confirmed) return;
+
+                        btn.disabled = true;
+                        try {
+                            await adminDeleteRecord(options.game, mode, targetUid);
+                            hapticNotify('success');
+                            await loadMode(mode);
+                        } catch (err) {
+                            btn.disabled = false;
+                            hapticNotify('error');
+                            showNotice(`Не удалось удалить рекорд: ${err.message || 'ошибка сети'}`);
+                        }
+                    });
+                });
+            }
+        }
+
+        adminToggleEl.onclick = () => {
+            if (!isAdminUser) return;
+            haptic('light');
+            adminMode = !adminMode;
+            if (!adminMode) {
+                adminSearchEl.value = '';
+            }
+            updateAdminControls();
+            loadMode(currentMode);
+        };
+
+        adminSearchEl.oninput = () => {
+            if (lastData) {
+                renderListFromData(lastData, currentMode);
+            }
+        };
 
         if (tabs.length > 1) {
             tabsEl.style.display = 'flex';
@@ -701,41 +974,22 @@
             `;
 
             try {
-                if (options.onBeforeLoad) {
+                if (options.onBeforeLoad && !adminMode) {
                     try {
                         await options.onBeforeLoad(mode);
                     } catch (e) { }
                 }
 
-                const data = await fetchLeaderboard(options.game, mode);
+                const data = await fetchLeaderboard(options.game, mode, { all: adminMode });
                 if (token !== reqToken) return;
 
-                const top = (data && Array.isArray(data.top)) ? data.top : [];
-                const me = data ? data.me : null;
-                const total = (data && typeof data.total === 'number') ? data.total : top.length;
-
-                totalEl.textContent = total > 0 ? `Игроков: ${total}` : '';
-
-                if (top.length === 0) {
-                    bodyEl.innerHTML = `
-                        <div class="lb-state">
-                            <div>🏆</div>
-                            <div>Пока никто не поставил рекорд.<br>Станьте первым!</div>
-                        </div>
-                    `;
-                    return;
+                isAdminUser = Boolean(data && data.isAdmin);
+                if (!isAdminUser) {
+                    adminMode = false;
                 }
-
-                let html = '<div class="lb-list">';
-                html += top.map(row => renderRow(row, formatFn, Boolean(row.isMe))).join('');
-
-                if (me && !top.some(r => r.isMe)) {
-                    html += '<div class="lb-divider">• • •</div>';
-                    html += renderRow(me, formatFn, true);
-                }
-                html += '</div>';
-
-                bodyEl.innerHTML = html;
+                lastData = data;
+                updateAdminControls();
+                renderListFromData(data, mode);
             } catch (err) {
                 if (token !== reqToken) return;
                 bodyEl.innerHTML = `
@@ -770,6 +1024,7 @@
         fetchLeaderboard,
         submitScore,
         deleteGames,
+        adminDeleteRecord,
         syncPersonalBest,
         openModal
     };

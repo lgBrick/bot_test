@@ -28,6 +28,7 @@ GAMES_CONFIG = {
 }
 
 TOP_LIMIT = 10
+ADMIN_LIST_LIMIT = 200
 MAX_NAME_LEN = 64
 PHONE_RE = re.compile(r"(?<!\w)(\+?\d[\d\s\-()]{5,}\d)(?!\w)")
 
@@ -35,6 +36,11 @@ PHONE_RE = re.compile(r"(?<!\w)(\+?\d[\d\s\-()]{5,}\d)(?!\w)")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ALLOWED_ORIGIN = os.getenv("ALLOWED_ORIGIN", "https://lgbrick.github.io").strip()
 INIT_DATA_MAX_AGE = int(os.getenv("INIT_DATA_MAX_AGE", "86400"))
+ADMIN_IDS = {
+    int(part.strip())
+    for part in os.getenv("ADMIN_IDS", "1165862896").split(",")
+    if part.strip().isdigit()
+}
 
 _pool = None
 
@@ -197,6 +203,10 @@ def verify_telegram_init_data(init_data, bot_token=None, max_age=None):
     }
 
 
+def _is_admin(user):
+    return bool(user and user.get("id") in ADMIN_IDS)
+
+
 def _validate_game_mode(game, mode):
     game_cfg = GAMES_CONFIG.get(game)
     if not game_cfg:
@@ -219,7 +229,15 @@ def _is_better(new_score, old_score, direction):
     return new_score > old_score
 
 
-def _fetch_leaderboard_tx(session, game, mode, direction, current_user_id=None):
+def _fetch_leaderboard_tx(
+    session,
+    game,
+    mode,
+    direction,
+    current_user_id=None,
+    limit=TOP_LIMIT,
+    is_admin=False,
+):
     order_sql = "ASC" if direction == "asc" else "DESC"
     cmp_sql = "<" if direction == "asc" else ">"
 
@@ -248,7 +266,7 @@ def _fetch_leaderboard_tx(session, game, mode, direction, current_user_id=None):
     try:
         top_res = tx.execute(
             top_query,
-            {"$game": game, "$mode": mode, "$limit": TOP_LIMIT},
+            {"$game": game, "$mode": mode, "$limit": int(limit)},
         )
         total_res = tx.execute(total_query, {"$game": game, "$mode": mode})
 
@@ -333,6 +351,7 @@ def _fetch_leaderboard_tx(session, game, mode, direction, current_user_id=None):
             "mode": mode,
             "order": direction,
             "total": total,
+            "isAdmin": bool(is_admin),
             "top": top,
             "me": me,
         }
@@ -434,6 +453,28 @@ def _upsert_score_tx(session, game, mode, direction, user, score):
         raise
 
 
+def _delete_record_tx(session, game, mode, user_id):
+    delete_query = session.prepare("""
+        DECLARE $game AS Utf8;
+        DECLARE $mode AS Utf8;
+        DECLARE $user_id AS Int64;
+
+        DELETE FROM leaderboard
+        WHERE game = $game AND mode = $mode AND user_id = $user_id;
+    """)
+
+    tx = session.transaction(ydb.SerializableReadWrite())
+    try:
+        tx.execute(
+            delete_query,
+            {"$game": game, "$mode": mode, "$user_id": user_id},
+        )
+        tx.commit()
+    except Exception:
+        tx.rollback()
+        raise
+
+
 def _delete_games_tx(session, user_id, games):
     delete_query = session.prepare("""
         DECLARE $game AS Utf8;
@@ -479,11 +520,20 @@ def handler(event, context):
 
             user = verify_telegram_init_data(init_data)
             user_id = user["id"] if user else None
+            is_admin = _is_admin(user)
+            fetch_all = is_admin and str(params.get("all") or "").strip() == "1"
+            limit = ADMIN_LIST_LIMIT if fetch_all else TOP_LIMIT
 
             pool = get_pool()
             data = pool.retry_operation_sync(
                 lambda session: _fetch_leaderboard_tx(
-                    session, game, mode, mode_cfg["direction"], user_id
+                    session,
+                    game,
+                    mode,
+                    mode_cfg["direction"],
+                    user_id,
+                    limit=limit,
+                    is_admin=is_admin,
                 )
             )
             return _response(200, data, origin)
@@ -508,6 +558,7 @@ def handler(event, context):
             if score is None:
                 return _response(400, {"error": "Invalid score"}, origin)
 
+            is_admin = _is_admin(user)
             pool = get_pool()
             updated = pool.retry_operation_sync(
                 lambda session: _upsert_score_tx(
@@ -516,7 +567,12 @@ def handler(event, context):
             )
             leaderboard = pool.retry_operation_sync(
                 lambda session: _fetch_leaderboard_tx(
-                    session, game, mode, mode_cfg["direction"], user["id"]
+                    session,
+                    game,
+                    mode,
+                    mode_cfg["direction"],
+                    user["id"],
+                    is_admin=is_admin,
                 )
             )
             return _response(
@@ -529,6 +585,98 @@ def handler(event, context):
                 return _response(401, {"error": "Invalid Telegram initData"}, origin)
 
             params = event.get("queryStringParameters") or {}
+            body = None
+
+            def _get_json_body():
+                nonlocal body
+                if body is None:
+                    body = _parse_json_body(event)
+                return body
+
+            raw_target_uid = (params.get("target_user_id") or "").strip()
+            if not raw_target_uid and (event.get("body") or ""):
+                try:
+                    parsed_body = _get_json_body()
+                    val = parsed_body.get("target_user_id")
+                    if val is None:
+                        val = parsed_body.get("user_id")
+                    if val is not None:
+                        raw_target_uid = str(val).strip()
+                except (ValueError, TypeError):
+                    return _response(400, {"error": "Invalid JSON body"}, origin)
+
+            # Админское удаление чужой записи (один рекорд или все режимы указанных игр)
+            if raw_target_uid:
+                if not _is_admin(user):
+                    return _response(403, {"error": "Admin access required"}, origin)
+                try:
+                    target_user_id = int(raw_target_uid)
+                except ValueError:
+                    return _response(400, {"error": "Invalid target_user_id"}, origin)
+                if target_user_id <= 0:
+                    return _response(400, {"error": "Invalid target_user_id"}, origin)
+
+                game_param = (params.get("game") or "").strip()
+                mode_param = (params.get("mode") or "").strip()
+                if not game_param and body:
+                    game_param = str(body.get("game") or "").strip()
+                if not mode_param and body:
+                    mode_param = str(body.get("mode") or "").strip()
+
+                if game_param and mode_param:
+                    mode_cfg = _validate_game_mode(game_param, mode_param)
+                    if not mode_cfg:
+                        return _response(400, {"error": "Invalid game or mode"}, origin)
+                    pool = get_pool()
+                    pool.retry_operation_sync(
+                        lambda session: _delete_record_tx(
+                            session, game_param, mode_param, target_user_id
+                        )
+                    )
+                    return _response(
+                        200,
+                        {
+                            "deleted": True,
+                            "userId": target_user_id,
+                            "game": game_param,
+                            "mode": mode_param,
+                        },
+                        origin,
+                    )
+
+                games_param = (params.get("games") or "").strip()
+                if games_param:
+                    raw_games = [g.strip() for g in games_param.split(",") if g.strip()]
+                elif body:
+                    raw_games = body.get("games")
+                else:
+                    raw_games = None
+
+                if not isinstance(raw_games, list) or not raw_games:
+                    return _response(
+                        400,
+                        {"error": "Provide game+mode or non-empty games list"},
+                        origin,
+                    )
+
+                valid_games = []
+                for g in raw_games:
+                    g_str = str(g).strip()
+                    if g_str in GAMES_CONFIG and g_str not in valid_games:
+                        valid_games.append(g_str)
+                if not valid_games:
+                    return _response(400, {"error": "No valid games provided"}, origin)
+
+                pool = get_pool()
+                pool.retry_operation_sync(
+                    lambda session: _delete_games_tx(session, target_user_id, valid_games)
+                )
+                return _response(
+                    200,
+                    {"deleted": True, "userId": target_user_id, "games": valid_games},
+                    origin,
+                )
+
             raw_games = None
 
             games_param = (params.get("games") or "").strip()
@@ -536,10 +684,9 @@ def handler(event, context):
                 raw_games = [g.strip() for g in games_param.split(",") if g.strip()]
             else:
                 try:
-                    body = _parse_json_body(event)
+                    raw_games = _get_json_body().get("games")
                 except (ValueError, TypeError):
                     return _response(400, {"error": "Invalid JSON body"}, origin)
-                raw_games = body.get("games")
 
             if not isinstance(raw_games, list) or not raw_games:
                 return _response(400, {"error": "games must be a non-empty list"}, origin)
