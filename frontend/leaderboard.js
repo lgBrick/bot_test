@@ -37,6 +37,27 @@
         return (tg && tg.initData) ? tg.initData : '';
     }
 
+    const PHONE_RE = /\+?\d[\d\s\-()]{5,}\d/g;
+    const WORD_CHAR_RE = /[0-9A-Za-zА-Яа-яЁё_]/;
+
+    function maskPhoneNumbers(name) {
+        return String(name == null ? '' : name).replace(PHONE_RE, (raw, offset, full) => {
+            const prev = offset > 0 ? full[offset - 1] : '';
+            const next = offset + raw.length < full.length ? full[offset + raw.length] : '';
+            if (WORD_CHAR_RE.test(prev) || WORD_CHAR_RE.test(next)) return raw;
+
+            const hasPlus = raw.startsWith('+');
+            const digits = raw.replace(/\D/g, '');
+            const minLen = hasPlus ? 7 : 10;
+            if (digits.length < minLen || digits.length > 15) return raw;
+
+            const keepStart = digits.length >= 8 ? 3 : 2;
+            const keepEnd = 2;
+            const maskedLen = Math.max(3, digits.length - keepStart - keepEnd);
+            return (hasPlus ? '+' : '') + digits.slice(0, keepStart) + '*'.repeat(maskedLen) + digits.slice(-keepEnd);
+        });
+    }
+
     function getUser() {
         const tg = getTelegramWebApp();
         const u = tg && tg.initDataUnsafe ? tg.initDataUnsafe.user : null;
@@ -44,9 +65,10 @@
 
         const firstName = (u.first_name || '').trim();
         const username = (u.username || '').trim();
+        const rawName = firstName || (username ? `@${username}` : 'Игрок');
         return {
             id: u.id,
-            firstName: firstName || (username ? `@${username}` : 'Игрок')
+            firstName: maskPhoneNumbers(rawName).trim() || 'Игрок'
         };
     }
 
@@ -586,7 +608,7 @@
         return `
             <div class="lb-row ${isMe ? 'is-me' : ''}">
                 ${renderRank(entry.rank)}
-                <div class="lb-name">${escapeHtml(entry.name)}${badge}</div>
+                <div class="lb-name">${escapeHtml(maskPhoneNumbers(entry.name))}${badge}</div>
                 <div class="lb-score">${escapeHtml(formatFn(entry.score))}</div>
             </div>
         `;

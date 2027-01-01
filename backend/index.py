@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from urllib.parse import parse_qsl
 
@@ -28,6 +29,7 @@ GAMES_CONFIG = {
 
 TOP_LIMIT = 10
 MAX_NAME_LEN = 64
+PHONE_RE = re.compile(r"(?<!\w)(\+?\d[\d\s\-()]{5,}\d)(?!\w)")
 
 # === НАСТРОЙКИ ОКРУЖЕНИЯ ===
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -108,11 +110,33 @@ def _decode_str(val):
     return str(val)
 
 
+def _mask_phone_match(match):
+    raw = match.group(0)
+    has_plus = raw.startswith("+")
+    digits = re.sub(r"\D", "", raw)
+    # Считаем телефоном: с '+' от 7 до 15 цифр, без '+' от 10 до 15 цифр
+    min_len = 7 if has_plus else 10
+    if not (min_len <= len(digits) <= 15):
+        return raw
+    keep_start = 3 if len(digits) >= 8 else 2
+    keep_end = 2
+    masked_len = max(3, len(digits) - keep_start - keep_end)
+    prefix = ("+" if has_plus else "") + digits[:keep_start]
+    return f"{prefix}{'*' * masked_len}{digits[-keep_end:]}"
+
+
+def _mask_phone_numbers(text):
+    if not text:
+        return ""
+    return PHONE_RE.sub(_mask_phone_match, str(text))
+
+
 def _sanitize_name(user):
     first_name = (user.get("first_name") or "").strip()
     if not first_name:
         username = (user.get("username") or "").strip()
         first_name = f"@{username}" if username else "Игрок"
+    first_name = _mask_phone_numbers(first_name).strip() or "Игрок"
     return first_name[:MAX_NAME_LEN]
 
 
@@ -237,7 +261,7 @@ def _fetch_leaderboard_tx(session, game, mode, direction, current_user_id=None):
             entry = {
                 "rank": idx + 1,
                 "userId": uid,
-                "name": _decode_str(row.first_name),
+                "name": _mask_phone_numbers(_decode_str(row.first_name)),
                 "score": int(row.score),
                 "isMe": is_me,
             }
@@ -297,7 +321,7 @@ def _fetch_leaderboard_tx(session, game, mode, direction, current_user_id=None):
                 me = {
                     "rank": better_cnt + 1,
                     "userId": int(row.user_id),
-                    "name": _decode_str(row.first_name),
+                    "name": _mask_phone_numbers(_decode_str(row.first_name)),
                     "score": my_score,
                 }
 
