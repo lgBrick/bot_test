@@ -751,7 +751,7 @@
     function renderRow(entry, formatFn, isMe, opts = {}) {
         const badge = isMe ? '<span class="lb-me-badge">Вы</span>' : '';
         const safeName = maskPhoneNumbers(entry.name);
-        const showDelete = Boolean(opts.isAdmin && entry.userId !== undefined && entry.userId !== null);
+        const showDelete = Boolean(opts.isAdmin && opts.adminMode && entry.userId !== undefined && entry.userId !== null);
         const showUid = Boolean(opts.adminMode && entry.userId !== undefined && entry.userId !== null);
         const uidLine = showUid ? `<div class="lb-uid">ID: ${escapeHtml(entry.userId)}</div>` : '';
         const delBtn = showDelete
@@ -867,7 +867,7 @@
 
             bodyEl.innerHTML = html;
 
-            if (isAdminUser) {
+            if (isAdminUser && adminMode) {
                 bodyEl.querySelectorAll('.lb-del-btn').forEach(btn => {
                     btn.addEventListener('click', async () => {
                         const targetUid = btn.dataset.uid;
